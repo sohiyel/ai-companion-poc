@@ -1,0 +1,72 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: ai_companion_postgres
+    environment:
+      POSTGRES_USER: ${DB_USER:-aicompanion}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-aicompanion_secret}
+      POSTGRES_DB: ${DB_NAME:-ai_companion_db}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/db/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-aicompanion}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ai_companion_network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ai_companion_backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${DB_USER:-aicompanion}:${DB_PASSWORD:-aicompanion_secret}@postgres:5432/${DB_NAME:-ai_companion_db}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      FACT_EXTRACTION_ENABLED: ${FACT_EXTRACTION_ENABLED:-true}
+      CONFIDENCE_DECAY_FACTOR: ${CONFIDENCE_DECAY_FACTOR:-0.95}
+      # LangSmith Configuration
+      LANGCHAIN_TRACING_V2: ${LANGCHAIN_TRACING_V2:-false}
+      LANGCHAIN_API_KEY: ${LANGCHAIN_API_KEY}
+      LANGCHAIN_PROJECT: ${LANGCHAIN_PROJECT:-ai-companion}
+      LANGCHAIN_ENDPOINT: ${LANGCHAIN_ENDPOINT:-https://api.smith.langchain.com}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - ./backend:/app
+      - backend_cache:/app/.cache
+    networks:
+      - ai_companion_network
+    command: ["python", "-m", "uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ai_companion_frontend
+    depends_on:
+      - backend
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    networks:
+      - ai_companion_network
+
+networks:
+  ai_companion_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  backend_cache:
